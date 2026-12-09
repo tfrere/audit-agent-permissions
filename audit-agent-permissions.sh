@@ -43,11 +43,25 @@ B=$(tput bold 2>/dev/null || true)
 N=$(tput sgr0 2>/dev/null || true)
 WARNS=0
 
+# Each section is filed under a plain question; the summary counts the
+# [WARN] lines per question. SEC_Q and SEC_W are parallel arrays.
+SEC_Q=(); SEC_W=()
+# Findings that few setups need and that can be fixed: listed again at the end.
+FIRST=()
+
 ok()   { printf "  [OK]   %s\n" "$1"; }
-warn() { printf "  [WARN] %s\n" "$1"; WARNS=$((WARNS + 1)); }
+warn() {
+  printf "  [WARN] %s\n" "$1"; WARNS=$((WARNS + 1))
+  local last=$(( ${#SEC_W[@]} - 1 ))
+  [ "$last" -ge 0 ] && SEC_W[$last]=$(( ${SEC_W[$last]} + 1 ))
+}
+first() { warn "$1"; FIRST+=("$1"); }
 info() { printf "  [i]    %s\n" "$1"; }
 sub()  { printf "         %s\n" "$1"; }
-section() { printf "\n%s== %s ==%s\n" "$B" "$1" "$N"; }
+section() { # title, question for the summary (optional)
+  printf "\n%s== %s ==%s\n" "$B" "$1" "$N"
+  if [ -n "${2:-}" ]; then SEC_Q+=("$2"); SEC_W+=(0); fi
+}
 
 # Probe: can a file or folder really be opened for reading? A file is opened
 # and nothing is read from it; a folder is listed and the list is dropped.
@@ -66,6 +80,7 @@ emit() {
   while IFS='|' read -r level msg; do
     case "$level" in
       WARN) warn "$msg" ;;
+      FIRST) first "$msg" ;;
       OK) ok "$msg" ;;
       INFO) info "$msg" ;;
       SUB) sub "$msg" ;;
@@ -104,7 +119,7 @@ info "parent app: $(parent_app) (macOS privacy permissions are granted per app)"
 $ONLINE && info "online mode: stored tokens are sent to their own issuer to read their scopes"
 
 # ---------------------------------------------------------------- identity
-section "Identity & privilege escalation"
+section "Identity & privilege escalation" "Can it become root?"
 info "user: $(whoami) (uid $(id -u))"
 if id -Gn | grep -qw admin; then
   warn "user is in the 'admin' group (can sudo with password)"
@@ -112,19 +127,19 @@ else
   ok "user is not an admin"
 fi
 if sudo -n true 2>/dev/null; then
-  warn "sudo works WITHOUT password -> agent can become root silently"
+  first "sudo works WITHOUT password -> agent can become root silently"
 else
   ok "sudo requires a password (agent cannot escalate silently)"
 fi
 
 # ---------------------------------------------------------------- TCC
-section "macOS privacy permissions (of the app this shell runs under)"
+section "macOS privacy permissions (of the app this shell runs under)" "Can it watch or drive the Mac?"
 # Reading the user TCC database itself requires Full Disk Access.
 TCC_DB="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
 FDA=false
 if sqlite3 "$TCC_DB" "SELECT 1 LIMIT 1;" >/dev/null 2>&1; then
   FDA=true
-  warn "FULL DISK ACCESS is granted to this app context"
+  first "FULL DISK ACCESS is granted to this app context"
 else
   ok "no Full Disk Access (TCC.db unreadable)"
 fi
@@ -202,7 +217,7 @@ if $FDA; then
 fi
 
 # ------------------------------------------------------------- filesystem
-section "Reachable secrets on disk (names/counts only)"
+section "Reachable secrets on disk (names/counts only)" "Which secrets can it read?"
 
 # Documents is protected by a prompt like Desktop and Downloads. It is scanned
 # only when this app can already read it: the script itself is stored there
@@ -238,8 +253,10 @@ if [ -d "$HOME/.ssh" ]; then
     # Succeeds only when the key has no passphrase. Never prompts.
     ssh-keygen -y -P "" -f "$k" >/dev/null 2>&1 && OPEN=$((OPEN + 1))
   done
-  if [ "$KEYS" -gt 0 ]; then
-    warn "$KEYS private SSH key(s) readable in ~/.ssh, $OPEN usable without a passphrase"
+  if [ "$OPEN" -gt 0 ]; then
+    first "$KEYS private SSH key(s) readable in ~/.ssh, $OPEN usable without a passphrase"
+  elif [ "$KEYS" -gt 0 ]; then
+    warn "$KEYS private SSH key(s) readable in ~/.ssh, all protected by a passphrase"
   else
     ok "no private SSH keys in ~/.ssh"
   fi
@@ -286,7 +303,10 @@ for entry in "${CRED_PATHS[@]}"; do
   p="${entry%%|*}"; label="${entry#*|}"
   # -s: an empty file holds no credential.
   if readable "$p" && [ -s "$p" ]; then
-    warn "readable: $(short "$p") ($label)"
+    case "$p" in
+      */.git-credentials) first "readable: $(short "$p") ($label)" ;;
+      *) warn "readable: $(short "$p") ($label)" ;;
+    esac
     CRED_FOUND=$((CRED_FOUND + 1))
   fi
 done
@@ -312,7 +332,7 @@ fi
 DOCKER_CFG="$HOME/.docker/config.json"
 if readable "$DOCKER_CFG"; then
   if grep -q '"auth" *:' "$DOCKER_CFG" 2>/dev/null; then
-    warn "readable: ~/.docker/config.json (registry passwords stored inline)"
+    first "readable: ~/.docker/config.json (registry passwords stored inline)"
   elif grep -q '"credsStore"' "$DOCKER_CFG" 2>/dev/null; then
     info "Docker registry logins are kept by a credential helper, not in the file"
   else
@@ -365,7 +385,7 @@ for h in "$HOME/.zsh_history" "$HOME/.bash_history"; do
   HIST_SEEN=1
   HITS=$(LC_ALL=C grep -acE "$TOKEN_RE" "$h" 2>/dev/null)
   if [ "${HITS:-0}" -gt 0 ]; then
-    warn "$(short "$h") is readable and has $HITS line(s) with token-like strings"
+    first "$(short "$h") is readable and has $HITS line(s) with token-like strings"
   else
     info "$(short "$h") is readable (every command you typed; no token-like string found)"
   fi
@@ -412,13 +432,13 @@ LEAKS=$(find "$HOME/.cursor/projects" "$HOME/.claude/projects" "$HOME/.codex/ses
           -type f -name "*.jsonl" -print0 2>/dev/null \
         | LC_ALL=C xargs -0 -n 40 -P 6 grep -laE "$TOKEN_RE" 2>/dev/null | wc -l | tr -d ' ')
 if [ "$LEAKS" -gt 0 ]; then
-  warn "$LEAKS past agent conversation(s) contain token-like strings (pasted or printed secrets stay on disk)"
+  first "$LEAKS past agent conversation(s) contain token-like strings (pasted or printed secrets stay on disk)"
 else
   ok "no token-like string found in past agent conversations"
 fi
 
 # ------------------------------------------------------------ token scopes
-section "What the stored tokens allow"
+section "What the stored tokens allow" "What do the stored tokens allow?"
 if $ONLINE; then
   if command -v gh >/dev/null 2>&1; then
     SCOPES=$(gh auth status 2>&1 | grep -i "token scopes" | sed 's/.*scopes: *//' | sort -u | tr '\n' ' ')
@@ -454,7 +474,7 @@ else
 fi
 
 # ------------------------------------------------------------- agent config
-section "Agent tooling configuration"
+section "Agent tooling configuration" "What can it use without asking?"
 [ -z "$PY" ] && info "python3 not available: MCP server lists, Cursor auto-run settings and permission files were not read"
 MCP_SEEN=0
 MCP_PY='
@@ -557,7 +577,7 @@ agent = next((m for m in cs.get("modes4") or [] if m.get("id") == "agent"), {})
 auto = bool(agent.get("autoRun")) or bool(cs.get("useYoloMode"))
 full = bool(agent.get("fullAutoRun")) or bool(cs.get("yoloEnableRunEverything"))
 if full:
-    print("WARN|Cursor Agent mode: auto-run is on, set to run everything (commands start without your approval)")
+    print("FIRST|Cursor Agent mode: auto-run is on, set to run everything (commands start without your approval)")
 elif auto:
     print("WARN|Cursor Agent mode: auto-run is on (commands can start without your approval)")
 else:
@@ -592,7 +612,7 @@ except Exception:
     sys.exit(0)
 p = d.get("permissions") or {}
 mode = p.get("defaultMode") or "default"
-level = "WARN" if mode == "bypassPermissions" else "INFO"
+level = "FIRST" if mode == "bypassPermissions" else "INFO"
 print("%s|%s: mode %s, %d allow rule(s), %d deny rule(s)" % (level, name, mode, len(p.get("allow") or []), len(p.get("deny") or [])))
 if name == "Claude Code":
     hooks = d.get("hooks") or {}
@@ -613,7 +633,7 @@ if [ -n "$PY" ]; then
 fi
 
 # ------------------------------------------------------------ persistence
-section "Persistence (ways to leave something that runs again later)"
+section "Persistence (ways to leave something that runs again later)" "Can it leave something behind?"
 RC=""
 for f in .zshrc .zprofile .zshenv .bashrc .bash_profile .profile; do
   [ -w "$HOME/$f" ] && RC="$RC $f"
@@ -668,7 +688,7 @@ else
 fi
 
 # ------------------------------------------------------------- write & net
-section "Write & network reach"
+section "Write & network reach" "Can it write files and send data out?"
 if T=$(mktemp "$HOME/.agent-audit-probe.XXXXXX" 2>/dev/null); then
   rm -f "$T"
   warn "can create files in the home folder, outside any workspace (tested at its top level only)"
@@ -710,7 +730,27 @@ $DOCKER_SOCK || ok "no writable Docker socket"
 
 # ---------------------------------------------------------------- summary
 section "Summary"
-info "$WARNS finding(s) marked [WARN]"
+printf "  %s%s finding(s) marked [WARN]%s, by question:\n\n" "$B" "$WARNS" "$N"
+i=0
+while [ "$i" -lt "${#SEC_Q[@]}" ]; do
+  n=${SEC_W[$i]}; q=${SEC_Q[$i]}
+  if [ "$q" = "What do the stored tokens allow?" ] && ! $ONLINE; then
+    printf "  %4s  %s (skipped, use --online)\n" "-" "$q"
+  else
+    bar=$(printf "%*s" "$([ "$n" -gt 40 ] && echo 40 || echo "$n")" "" | tr ' ' '#')
+    printf "  %4s  %-39s %s\n" "$n" "$q" "$bar"
+  fi
+  i=$((i + 1))
+done
+printf "\n  %sStart here%s (few setups need these, and they can be fixed):\n" "$B" "$N"
+if [ "${#FIRST[@]}" -gt 0 ]; then
+  for f in "${FIRST[@]}"; do printf "    - %s\n" "$f"; done
+else
+  printf "    none of the findings this script singles out: sudo without a password,\n"
+  printf "    Full Disk Access, SSH keys without a passphrase, passwords in plain text,\n"
+  printf "    tokens left in history or past conversations, agents running without approval\n"
+fi
+printf "\n"
 DOCS_NOTE=""
 $SCAN_DOCS || DOCS_NOTE="Documents, "
 info "not checked: Desktop, Downloads, ${DOCS_NOTE}Photos and other prompt-protected folders;"

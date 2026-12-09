@@ -36,8 +36,13 @@ It reports what is possible. It does not detect that anything has happened.
 | Write and network | Write access to the home folder, outbound network, local network, listening ports, Docker socket |
 
 Each line is marked `[OK]`, `[WARN]` or `[i]`. Every check prints a line, also when it finds nothing, so a
-missing line means the check did not run. The run ends with the number of `[WARN]` lines and a list of what was
-not checked.
+missing line means the check did not run.
+
+The run ends with a summary: the number of `[WARN]` lines per question (can it become root, which secrets can it
+read, can it leave something behind...), a short "start here" list, and what was not checked. The "start here"
+list repeats the findings that few setups need and that can be fixed: `sudo` without a password, Full Disk
+Access, SSH keys without a passphrase, passwords in plain text, tokens left in shell history or past agent
+conversations, and agents set to run without approval. That selection is a judgment call, not a risk ranking.
 
 Run it twice: once from the agent's own shell, once from Terminal. macOS grants privacy permissions per
 application, so the two reports can differ.
