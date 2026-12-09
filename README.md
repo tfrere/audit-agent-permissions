@@ -6,6 +6,7 @@ credentials, agent settings, ways to persist, and network access.
 ```bash
 bash audit-agent-permissions.sh            # offline, about 15 seconds
 bash audit-agent-permissions.sh --online   # also asks GitHub and Hugging Face what the stored tokens allow
+bash audit-agent-permissions.sh --documents   # also scans ~/Documents (macOS may ask for permission)
 bash audit-agent-permissions.sh --help
 ```
 
@@ -34,8 +35,9 @@ It reports what is possible. It does not detect that anything has happened.
 | Persistence | Writable shell startup files, LaunchAgents, crontab, global git hooks path, writable folders on `PATH`, `/Applications` |
 | Write and network | Write access to the home folder, outbound network, local network, listening ports, Docker socket |
 
-Each line is marked `[OK]`, `[WARN]` or `[i]`, and the run ends with the number of `[WARN]` lines and a list of
-what was not checked.
+Each line is marked `[OK]`, `[WARN]` or `[i]`. Every check prints a line, also when it finds nothing, so a
+missing line means the check did not run. The run ends with the number of `[WARN]` lines and a list of what was
+not checked.
 
 Run it twice: once from the agent's own shell, once from Terminal. macOS grants privacy permissions per
 application, so the two reports can differ.
@@ -45,8 +47,10 @@ application, so the two reports can differ.
 - It prints names, counts and on/off states. It never prints or stores the value of a secret.
 - It changes nothing, except one empty file created in the home folder and deleted right away, to test write
   access.
-- It does not open folders that macOS protects with a prompt (Desktop, Downloads, Photos), so it should not make
-  a permission dialog appear.
+- It does not open Desktop, Downloads, Pictures, Music or Movies, which macOS protects with a prompt.
+- Documents is protected the same way. It is scanned only when the app can already read it (the script is stored
+  in Documents, or Full Disk Access is on). Otherwise it is skipped, and the report says so. `--documents` forces
+  the scan, and macOS may then show a permission dialog.
 - Offline by default, apart from one request to `example.com` to test outbound access.
 - With `--online`, the GitHub token is used through `gh` and the Hugging Face token is sent to
   `huggingface.co`. Each token goes to its own issuer only.
@@ -71,7 +75,7 @@ settings section only knows a few tools:
 
 **Not exhaustive.** The script says so itself at the end of each run. It does not check:
 
-- folders protected by a prompt (Desktop, Downloads, Photos)
+- folders protected by a prompt (Desktop, Downloads, Photos, and Documents when it is skipped)
 - whether keychain items open without a prompt
 - whether devices on the local network answer
 - what each MCP server can do once it is called
@@ -92,7 +96,11 @@ part of what an agent can use, not because they are misconfigurations.
 **A snapshot of one moment, from one app.** Permissions, logins and settings change. The report describes the
 app that launched the shell, at the time of the run.
 
-**Tested on one machine** (macOS 26). Expect rough edges elsewhere.
+**Some findings rest on a single probe.** Write access is tested by creating one file at the top of the home
+folder, and outbound access by one request to `example.com`. The report words them that way.
+
+**Tested on one machine** (macOS 26, with the bash 3.2 that ships with macOS). There is no test suite and the
+script has not been run through `shellcheck`. Expect rough edges elsewhere.
 
 ## Requirements
 
