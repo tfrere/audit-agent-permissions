@@ -112,3 +112,7 @@ script has not been run through `shellcheck`. Expect rough edges elsewhere.
 `bash` and the tools that ship with macOS. `python3` is optional: without it, the Screen Recording,
 Accessibility, Microphone and Camera checks and most of the agent settings parsing are skipped. `gh` is only used if it
 is installed.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
